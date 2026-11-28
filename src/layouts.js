@@ -23,10 +23,24 @@ export const SHEETS = [
  */
 export const LAYOUTS = [
   {
+    // US Department of State: head 1-1 3/8 in chin to top of head, eyes
+    // 1 1/8-1 3/8 in from the bottom, white or off-white background.
     id: 'passport-us', label: 'US passport 2 × 2 in', cellIn: [2, 2], fill: 'max',
-    face: { headIn: [1, 1.375], target: 1.1875, eyeFromBottomIn: [1.125, 1.375] },
+    face: {
+      headIn: [1, 1.375], target: 1.1875, eyeFromBottomIn: [1.125, 1.375], eyeTargetIn: 1.25,
+      background: 'white',
+    },
   },
-  { id: 'passport-35x45', label: 'Passport 35 × 45 mm', cellIn: [35 * MM, 45 * MM], fill: 'max' },
+  {
+    // UK HMPO photo standards (printed): head 29-34 mm crown to chin, eyes in
+    // the band 40-70 % from the top, any plain light background (light grey
+    // allowed). See docs/notes/face-crop.md.
+    id: 'passport-35x45', label: 'Passport 35 × 45 mm', cellIn: [35 * MM, 45 * MM], fill: 'max',
+    face: {
+      headIn: [29 * MM, 34 * MM], target: 31.5 * MM, eyeFromBottomIn: [13.5 * MM, 27 * MM],
+      eyeTargetIn: 24.75 * MM, background: 'light',
+    },
+  },
   { id: 'wallet-2x3', label: 'Wallet 2 × 3 in', cellIn: [2, 3], fill: 'max' },
   { id: 'wallet-2.5x3.5', label: 'Wallet 2.5 × 3.5 in', cellIn: [2.5, 3.5], fill: 'max' },
   {

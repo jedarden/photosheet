@@ -49,6 +49,14 @@ export function buildUI(root) {
   const cutLines = el('input', { type: 'checkbox', name: 'cutLines' });
   const cutId = `ps-${(uid += 1)}`;
   cutLines.id = cutId;
+  const check = (name, labelText) => {
+    const input = el('input', { type: 'checkbox', name });
+    input.id = `ps-${(uid += 1)}`;
+    const wrap = el('div', { class: 'ps-field ps-check' }, [input, el('label', { for: input.id, text: labelText })]);
+    return { input, wrap };
+  };
+  const autoCrop = check('autoCrop', 'Keep faces in frame');
+  const guides = check('guides', 'Face guides');
 
   const rowsField = field('Rows', rows);
   const colsField = field('Columns', cols);
@@ -60,12 +68,16 @@ export function buildUI(root) {
     field('Sheet', sheet),
     field('Orientation', orientation),
     el('div', { class: 'ps-field ps-check' }, [cutLines, el('label', { for: cutId, text: 'Cut lines' })]),
+    autoCrop.wrap,
+    guides.wrap,
   ]);
 
   const status = el('p', { class: 'ps-status', role: 'status', 'aria-live': 'polite' });
+  const warnings = el('ul', { class: 'ps-warnings', 'aria-live': 'polite', hidden: true });
   const canvas = el('canvas', { class: 'ps-canvas', 'aria-hidden': 'true' });
   const cells = el('div', { class: 'ps-cells' });
-  const sheetBox = el('div', { class: 'ps-sheet' }, [canvas, cells]);
+  const guideLayer = el('div', { class: 'ps-guides', 'aria-hidden': 'true' });
+  const sheetBox = el('div', { class: 'ps-sheet' }, [canvas, guideLayer, cells]);
   const stage = el('div', { class: 'ps-stage' }, [sheetBox]);
   const hint = el('p', {
     class: 'ps-hint',
@@ -78,10 +90,11 @@ export function buildUI(root) {
   const reset = el('button', { type: 'button', name: 'reset', text: 'Reset crop' });
   const actions = el('div', { class: 'ps-actions' }, [download, print, share, reset]);
 
-  root.replaceChildren(style, controls, status, stage, hint, actions);
+  root.replaceChildren(style, controls, status, warnings, stage, hint, actions);
 
   return {
     root, fileInput, layout, rows, cols, rowsField, colsField, sheet, orientation, cutLines,
-    status, stage, sheetBox, canvas, cells, download, print, share, reset,
+    autoCrop: autoCrop.input, autoCropField: autoCrop.wrap, guidesToggle: guides.input, guidesField: guides.wrap,
+    status, warnings, stage, sheetBox, canvas, cells, guides: guideLayer, download, print, share, reset,
   };
 }
