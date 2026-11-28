@@ -51,6 +51,16 @@ export const CSS = `
 .photosheet.ps-empty .ps-cell { cursor: pointer; }
 .photosheet .ps-status { margin: 0; min-height: 1.4em; color: var(--ps-muted); }
 .photosheet .ps-status.ps-error { color: var(--ps-danger); }
+.photosheet .ps-warnings {
+  margin: 0; padding: 8px 12px 8px 30px; border-radius: 8px; font-size: 14px;
+  background: #fff8e6; border: 1px solid #f0d28c; color: #5c4400;
+}
+.photosheet .ps-warnings li + li { margin-top: 3px; }
+.photosheet .ps-warnings .ps-face-busy { list-style: none; margin-left: -18px; color: var(--ps-muted); }
+.photosheet .ps-guides { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.photosheet .ps-guide { position: absolute; height: 0; border-top: 1px dashed rgba(0, 170, 255, .95); }
+.photosheet .ps-guide-eye { border-top-color: rgba(30, 200, 90, .95); }
+.photosheet .ps-guide-eyeband { border: 0; background: rgba(30, 200, 90, .14); }
 .photosheet .ps-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .photosheet .ps-hint { margin: 0; font-size: 13px; color: var(--ps-muted); }
 @media (max-width: 540px) {

@@ -2,8 +2,12 @@
 //
 // A photo's crop is `{ cx, cy, scale, rotation }`: the crop centre in
 // normalised image coordinates (0..1), a zoom factor >= 1 relative to the
-// "cover" fit of the cell, and a rotation in degrees (reserved for v0.2 face
-// levelling; Phase 1 always uses 0).
+// "cover" fit of the cell, and a rotation in degrees applied to the photo in
+// the cell (positive = clockwise on screen). Rotation is 0 except after the
+// v0.2 face crop levels the eyes.
+//
+// Image -> cell mapping: p_cell = C + s * R(rotation) * (p_img - c_img), where
+// C is the cell centre, c_img = (cx * w, cy * h) and s = cover * scale.
 
 export const MIN_SCALE = 1;
 export const MAX_SCALE = 8;
@@ -26,23 +30,74 @@ export function sourceRect(img, cell, crop) {
   return { sx, sy, sw, sh, s };
 }
 
-/** Clamp a crop so its centre keeps the source rectangle inside the image. */
+/** Cover-fit factor: cell px per image px at scale 1. */
+export function coverScale(img, cell) {
+  return Math.max(cell.w / img.w, cell.h / img.h);
+}
+
+/**
+ * Smallest zoom at which a cell rotated by `rotation` degrees still lies
+ * inside the image (1 when the rotation is 0).
+ */
+export function minScaleFor(img, cell, rotation = 0) {
+  const t = (rotation * Math.PI) / 180;
+  const c = Math.abs(Math.cos(t));
+  const n = Math.abs(Math.sin(t));
+  const need = Math.max((cell.w * c + cell.h * n) / img.w, (cell.w * n + cell.h * c) / img.h);
+  return Math.max(MIN_SCALE, need / coverScale(img, cell));
+}
+
+/**
+ * Clamp a crop so the (possibly rotated) cell stays inside the image: the
+ * zoom is kept within [minScaleFor, MAX_SCALE] and the centre is pulled in
+ * until the cell's bounding box in image px fits. With rotation 0 this is
+ * exactly the source rectangle of sourceRect().
+ */
 export function clampCrop(img, cell, crop) {
-  const scale = clamp(crop.scale || 1, MIN_SCALE, MAX_SCALE);
-  const { sx, sy, sw, sh } = sourceRect(img, cell, { ...crop, scale });
-  return { ...crop, scale, cx: (sx + sw / 2) / img.w, cy: (sy + sh / 2) / img.h };
+  const rotation = crop.rotation || 0;
+  if (!rotation) {
+    const scale = clamp(crop.scale || 1, MIN_SCALE, MAX_SCALE);
+    const { sx, sy, sw, sh } = sourceRect(img, cell, { ...crop, scale });
+    return { ...crop, scale, cx: (sx + sw / 2) / img.w, cy: (sy + sh / 2) / img.h };
+  }
+  const lo = minScaleFor(img, cell, rotation);
+  const scale = clamp(crop.scale || 1, lo, Math.max(lo, MAX_SCALE));
+  const s = coverScale(img, cell) * scale;
+  const t = (rotation * Math.PI) / 180;
+  const c = Math.abs(Math.cos(t));
+  const n = Math.abs(Math.sin(t));
+  const bx = (cell.w * c + cell.h * n) / (2 * s);
+  const by = (cell.w * n + cell.h * c) / (2 * s);
+  const x = clamp(crop.cx * img.w, bx, Math.max(bx, img.w - bx));
+  const y = clamp(crop.cy * img.h, by, Math.max(by, img.h - by));
+  return { ...crop, scale, cx: x / img.w, cy: y / img.h };
+}
+
+/** Map a point in image px to cell px (relative to the cell's top-left). */
+export function imageToCell(img, cell, crop, p) {
+  const s = coverScale(img, cell) * (crop.scale || 1);
+  const t = ((crop.rotation || 0) * Math.PI) / 180;
+  const dx = p.x - crop.cx * img.w;
+  const dy = p.y - crop.cy * img.h;
+  return {
+    x: cell.w / 2 + s * (dx * Math.cos(t) - dy * Math.sin(t)),
+    y: cell.h / 2 + s * (dx * Math.sin(t) + dy * Math.cos(t)),
+  };
 }
 
 /**
  * Pan by a delta measured in cell (sheet) px. Dragging right moves the photo
- * right, which moves the crop centre left.
+ * right, which moves the crop centre left (in the photo's rotated frame).
  */
 export function panCrop(img, cell, crop, dx, dy) {
-  const { s } = sourceRect(img, cell, crop);
+  const s = coverScale(img, cell) * Math.max(MIN_SCALE, crop.scale || 1);
+  const t = ((crop.rotation || 0) * Math.PI) / 180;
+  const ix = dx * Math.cos(t) + dy * Math.sin(t);
+  const iy = -dx * Math.sin(t) + dy * Math.cos(t);
   return clampCrop(img, cell, {
     ...crop,
-    cx: crop.cx - dx / s / img.w,
-    cy: crop.cy - dy / s / img.h,
+    cx: crop.cx - ix / s / img.w,
+    cy: crop.cy - iy / s / img.h,
   });
 }
 

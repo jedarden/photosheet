@@ -19,7 +19,7 @@ import { buildUI } from './ui/controls.js';
 import { createPanZoom } from './ui/panzoom.js';
 import { printSheet } from './ui/print.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 export { LAYOUTS, SHEETS };
 
 export const DEFAULTS = Object.freeze({

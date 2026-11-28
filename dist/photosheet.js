@@ -1,19 +1,25 @@
 // photosheet: lay copies of photos out on print sheets at exact sizes.
 //
 //   import { mount } from './photosheet.js';
-//   const app = mount(element, { layout, sheet, orientation, cutLines, rows, cols, assetBase, persist });
+//   const app = mount(element, { layout, sheet, orientation, cutLines, rows, cols,
+//                                autoCrop, guides, assetBase, persist });
 //
 // Photos stay in memory on this device; only layout preferences are stored.
+// Face detection (passport layouts, or auto-crop) runs on this device with the
+// vendored MediaPipe runtime and models, loaded from assetBase on first use.
 
 import { computeCells, getLayout, getSheet, LAYOUTS, SHEETS } from './layouts.js';
-import { clampCrop, defaultCrop, panCrop, zoomCrop } from './geometry.js';
+import { clampCrop, defaultCrop, imageToCell, panCrop, zoomCrop } from './geometry.js';
+import { analyzePhoto } from './face/analyze.js';
+import { faceRule, faceSafeCrop, passportCrop } from './face/crop.js';
+import { autoCropWarnings, passportWarnings } from './face/warnings.js';
 import { loadImage } from './load.js';
 import { drawSheet, exportJpeg } from './render.js';
 import { buildUI } from './ui/controls.js';
 import { createPanZoom } from './ui/panzoom.js';
 import { printSheet } from './ui/print.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 export { LAYOUTS, SHEETS };
 
 export const DEFAULTS = Object.freeze({
@@ -23,6 +29,8 @@ export const DEFAULTS = Object.freeze({
   cutLines: true,
   rows: 2,
   cols: 2,
+  autoCrop: false,
+  guides: true,
 });
 
 const PREF_KEYS = Object.keys(DEFAULTS);
@@ -58,6 +66,8 @@ function sanitize(opts) {
     out.orientation = opts.orientation;
   }
   if (opts.cutLines !== undefined) out.cutLines = Boolean(opts.cutLines);
+  if (opts.autoCrop !== undefined) out.autoCrop = Boolean(opts.autoCrop);
+  if (opts.guides !== undefined) out.guides = Boolean(opts.guides);
   for (const k of ['rows', 'cols']) {
     if (opts[k] !== undefined) {
       const n = Number.parseInt(opts[k], 10);
@@ -82,8 +92,13 @@ function defaultAssetBase() {
  * @param {boolean} [options.cutLines=true] draw 1 px #bbb cut lines
  * @param {number} [options.rows=2] rows for the 'grid' layout (1..12)
  * @param {number} [options.cols=2] columns for the 'grid' layout (1..12)
+ * @param {boolean} [options.autoCrop=false] on non-passport layouts, find
+ *   faces and keep them all inside the cell instead of centre-cropping
+ *   (passport layouts always place the face by the layout's rule)
+ * @param {boolean} [options.guides=true] show crown, eye and chin guide lines
+ *   over passport cells in the preview (never in the export)
  * @param {string} [options.assetBase] URL of the directory holding vendor/
- *   (default: the directory of this module)
+ *   and models/ (default: the directory of this module)
  * @param {boolean} [options.persist=true] remember layout preferences in localStorage
  */
 export function mount(element, options = {}) {
@@ -94,7 +109,7 @@ export function mount(element, options = {}) {
     ...DEFAULTS,
     ...(persist ? sanitize(readPrefs()) : {}),
     ...sanitize(options),
-    photos: [], // { bitmap, w, h, name, crop }
+    photos: [], // { bitmap, w, h, name, crop, analysis, reset, result, warnings }
     model: null,
     busy: false,
   };
@@ -114,18 +129,20 @@ export function mount(element, options = {}) {
       const p = state.photos[cell.photoIndex];
       if (!p) return;
       p.crop = panCrop(p, cell, p.crop, dx, dy);
+      p.touched = true;
       schedule();
     },
     onZoom(cell, factor) {
       const p = state.photos[cell.photoIndex];
       if (!p) return;
       p.crop = zoomCrop(p, cell, p.crop, factor);
+      p.touched = true;
       schedule();
     },
     onReset(cell) {
       const p = state.photos[cell.photoIndex];
       if (!p) return;
-      p.crop = defaultCrop();
+      p.crop = p.reset || defaultCrop();
       schedule();
     },
   });
@@ -150,6 +167,7 @@ export function mount(element, options = {}) {
       const p = state.photos[cell.photoIndex];
       if (p) p.crop = clampCrop(p, cell, p.crop);
     }
+    applyFaces();
     pz.setSheet(state.model, state.photos.length);
     syncControls();
     fit();
@@ -161,6 +179,153 @@ export function mount(element, options = {}) {
       fitError = false;
       setStatus(state.photos.length ? '' : 'Choose a photo, or drop one here, to start.');
     }
+    ensureAnalysis();
+  }
+
+  // --- faces ----------------------------------------------------------------
+  // 'passport': place the face by the layout's rule; 'auto': keep every face
+  // inside the cell; null: plain centre crop (no models are loaded).
+  function faceMode() {
+    const lay = getLayout(state.layout);
+    if (lay.face) return 'passport';
+    if (state.autoCrop && lay.fill !== 'border') return 'auto';
+    return null;
+  }
+
+  // Analyse photos that have not been analysed yet, one at a time, then place
+  // them. Runs in the background; the sheet stays usable meanwhile.
+  let analysing = false;
+  async function ensureAnalysis() {
+    if (analysing || destroyed || !faceMode()) return;
+    const todo = state.photos.filter((p) => p.analysis === undefined);
+    if (!todo.length) return;
+    analysing = true;
+    element.dataset.face = 'pending';
+    showWarnings();
+    for (const p of todo) {
+      if (destroyed || !state.photos.includes(p)) continue;
+      try {
+        p.analysis = await analyzePhoto(p.bitmap, p.w, p.h, assetBase);
+      } catch (err) {
+        if (destroyed || !state.photos.includes(p)) continue;
+        console.warn('photosheet: face detection unavailable:', err);
+        p.analysis = null;
+      }
+    }
+    analysing = false;
+    if (destroyed) return;
+    applyFaces();
+    renderNow();
+    ensureAnalysis(); // photos that arrived while this batch ran
+  }
+
+  // Compute the face crop and warnings of every analysed photo for the current
+  // layout and cell size. A photo keeps its (possibly hand-adjusted) crop until
+  // the layout or cell size changes.
+  function applyFaces() {
+    const mode = faceMode();
+    const cell = state.model && state.model.cells[0];
+    let pending = false;
+    for (const p of state.photos) {
+      if (!mode || !cell) {
+        if (p.autoKey) p.crop = cell ? clampCrop(p, cell, defaultCrop()) : defaultCrop();
+        p.autoKey = null;
+        p.reset = null;
+        p.result = null;
+        p.warnings = [];
+        continue;
+      }
+      if (p.analysis === undefined) {
+        pending = true;
+        continue;
+      }
+      const key = `${mode}:${state.layout}:${cell.w}x${cell.h}`;
+      if (p.autoKey === key) continue;
+      const a = p.analysis;
+      let crop = defaultCrop();
+      let result = null;
+      if (mode === 'passport') {
+        const rule = faceRule(getLayout(state.layout));
+        if (a && a.faces.length === 1) {
+          result = passportCrop(p, cell, a.faces[0], rule);
+          crop = result.crop;
+        }
+        p.warnings = passportWarnings(a, result, rule);
+      } else {
+        const r = faceSafeCrop(p, cell, a ? a.faces.map((f) => f.box) : []);
+        crop = r.crop;
+        p.warnings = autoCropWarnings(a, r.fits);
+      }
+      // A first placement that arrives after the user already moved the photo
+      // by hand does not override them; Reset crop applies it.
+      const first = p.autoKey === undefined;
+      p.autoKey = key;
+      p.result = result;
+      p.reset = clampCrop(p, cell, crop);
+      if (!(first && p.touched)) p.crop = p.reset;
+      p.touched = false;
+    }
+    element.dataset.face = !mode || !state.photos.length ? 'off' : pending ? 'pending' : 'done';
+    showWarnings();
+  }
+
+  function showWarnings() {
+    const items = [];
+    const many = state.photos.length > 1;
+    if (element.dataset.face === 'pending') {
+      items.push(Object.assign(document.createElement('li'), {
+        className: 'ps-face-busy', textContent: 'Finding the face…',
+      }));
+    }
+    for (const p of state.photos) {
+      for (const wn of p.warnings || []) {
+        const li = document.createElement('li');
+        li.dataset.code = wn.code;
+        li.textContent = many ? `${p.name}: ${wn.message}` : wn.message;
+        items.push(li);
+      }
+    }
+    ui.warnings.replaceChildren(...items);
+    ui.warnings.hidden = items.length === 0;
+  }
+
+  // Crown, eye and chin lines of the detected face, where the current crop
+  // puts them, plus the layout's allowed eye band. Preview only.
+  function drawGuides() {
+    const lay = getLayout(state.layout);
+    const rule = faceRule(lay);
+    if (!rule || !state.guides || !state.photos.length) {
+      ui.guides.replaceChildren();
+      return;
+    }
+    const W = state.model.width;
+    const H = state.model.height;
+    const pct = (v, of) => `${(v / of) * 100}%`;
+    const line = (cls, cell, y0, y1 = y0) => {
+      const d = document.createElement('div');
+      d.className = `ps-guide ${cls}`;
+      d.style.left = pct(cell.x, W);
+      d.style.width = pct(cell.w, W);
+      d.style.top = pct(cell.y + Math.min(y0, y1), H);
+      if (y1 !== y0) d.style.height = pct(Math.abs(y1 - y0), H);
+      d.dataset.y = String(Math.round(Math.min(y0, y1)));
+      return d;
+    };
+    const out = [];
+    for (const cell of state.model.cells) {
+      const p = state.photos[cell.photoIndex];
+      if (!p) continue;
+      out.push(line('ps-guide-eyeband', cell,
+        cell.h - rule.eyeFromBottomPx[1], cell.h - rule.eyeFromBottomPx[0]));
+      const face = p.analysis && p.analysis.faces.length === 1 ? p.analysis.faces[0] : null;
+      if (!face) continue;
+      const eyes = { x: (face.eyeL.x + face.eyeR.x) / 2, y: (face.eyeL.y + face.eyeR.y) / 2 };
+      for (const [cls, pt] of [['ps-guide-crown', face.crown], ['ps-guide-eye', eyes], ['ps-guide-chin', face.chin]]) {
+        const y = imageToCell(p, cell, p.crop, pt).y;
+        if (y >= 0 && y <= cell.h) out.push(line(cls, cell, y));
+      }
+    }
+    ui.guides.replaceChildren(...out);
   }
 
   function syncControls() {
@@ -168,6 +333,11 @@ export function mount(element, options = {}) {
     ui.sheet.value = state.sheet;
     ui.orientation.value = state.orientation;
     ui.cutLines.checked = state.cutLines;
+    ui.autoCrop.checked = state.autoCrop;
+    ui.guidesToggle.checked = state.guides;
+    const lay = getLayout(state.layout);
+    ui.autoCropField.hidden = Boolean(lay.face) || lay.fill === 'border';
+    ui.guidesField.hidden = !lay.face;
     ui.rows.value = String(state.rows);
     ui.cols.value = String(state.cols);
     const grid = state.layout === 'grid';
@@ -198,6 +368,7 @@ export function mount(element, options = {}) {
     cancelAnimationFrame(frame);
     frame = 0;
     drawSheet(ctx, state.model, state.photos, { cutLines: state.cutLines });
+    drawGuides();
   }
 
   function schedule() {
@@ -222,7 +393,7 @@ export function mount(element, options = {}) {
       const loaded = [];
       for (const file of list) {
         const img = await loadImage(file, { assetBase });
-        loaded.push({ ...img, name: file.name || 'photo', crop: defaultCrop() });
+        loaded.push({ ...img, name: file.name || 'photo', crop: defaultCrop(), analysis: undefined, warnings: [] });
       }
       if (seq !== loadSeq || destroyed) {
         loaded.forEach((p) => p.bitmap.close());
@@ -304,13 +475,15 @@ export function mount(element, options = {}) {
   on(ui.sheet, 'change', () => update({ sheet: ui.sheet.value }));
   on(ui.orientation, 'change', () => update({ orientation: ui.orientation.value }));
   on(ui.cutLines, 'change', () => update({ cutLines: ui.cutLines.checked }));
+  on(ui.autoCrop, 'change', () => update({ autoCrop: ui.autoCrop.checked }));
+  on(ui.guidesToggle, 'change', () => update({ guides: ui.guidesToggle.checked }));
   on(ui.rows, 'change', () => update({ rows: ui.rows.value }));
   on(ui.cols, 'change', () => update({ cols: ui.cols.value }));
   on(ui.download, 'click', guard(download));
   on(ui.print, 'click', guard(print));
   on(ui.share, 'click', guard(share));
   on(ui.reset, 'click', () => {
-    state.photos.forEach((p) => { p.crop = defaultCrop(); });
+    state.photos.forEach((p) => { p.crop = p.reset || defaultCrop(); });
     renderNow();
   });
   on(element, 'dragover', (e) => {
@@ -356,7 +529,19 @@ export function mount(element, options = {}) {
     get state() {
       return {
         ...Object.fromEntries(PREF_KEYS.map((k) => [k, state[k]])),
-        photos: state.photos.map((p) => ({ name: p.name, w: p.w, h: p.h, crop: { ...p.crop } })),
+        photos: state.photos.map((p) => ({
+          name: p.name,
+          w: p.w,
+          h: p.h,
+          crop: { ...p.crop },
+          // face analysis: null until analysed (or when no face mode is on)
+          face: p.analysis === undefined ? null : {
+            available: p.analysis !== null,
+            faces: p.analysis ? p.analysis.faces.length : 0,
+            warnings: (p.warnings || []).map((wn) => wn.code),
+            metrics: p.result ? { ...p.result.metrics } : null,
+          },
+        })),
         cells: state.model.cells.map(({ x, y, w, h, photoIndex }) => ({ x, y, w, h, photoIndex })),
         width: state.model.width,
         height: state.model.height,
@@ -376,6 +561,7 @@ export function mount(element, options = {}) {
       delete element.dataset.photos;
       delete element.dataset.cells;
       delete element.dataset.state;
+      delete element.dataset.face;
     },
   };
 }

@@ -18,6 +18,8 @@ import { fileURLToPath } from 'node:url';
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
 const at = (...p) => join(repo, ...p);
 const SEMVER = /^\d+\.\d+\.\d+$/;
+// Cloudflare Pages (the hosted instance) refuses any single file over 25 MiB.
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 async function exists(p) {
   try {
@@ -68,6 +70,12 @@ async function build(out, version) {
   await cp(at('LICENSE'), join(out, 'LICENSE'));
   await cp(at('THIRD_PARTY_NOTICES.md'), join(out, 'THIRD_PARTY_NOTICES.md'));
   await writeFile(join(out, 'VERSION'), `${version}\n`);
+  for (const f of await listFiles(out)) {
+    const { size } = await stat(join(out, f));
+    if (size > MAX_FILE_BYTES) {
+      throw new Error(`${f} is ${size} bytes, over the ${MAX_FILE_BYTES}-byte per-file limit of static hosts such as Cloudflare Pages`);
+    }
+  }
 }
 
 async function listFiles(dir, base = dir) {
@@ -111,5 +119,11 @@ if (arg === '--check') {
   const version = await checkVersion();
   await build(at('dist'), version);
   console.log(`built dist/ for photosheet ${version}:`);
-  for (const f of await listFiles(at('dist'))) console.log(`  ${f}`);
+  let total = 0;
+  for (const f of await listFiles(at('dist'))) {
+    const { size } = await stat(at('dist', f));
+    total += size;
+    console.log(`  ${f}  ${size}`);
+  }
+  console.log(`total ${total} bytes; largest file limit ${MAX_FILE_BYTES}`);
 }
