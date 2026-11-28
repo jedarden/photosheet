@@ -13,7 +13,7 @@ test('the app makes no request to any origin other than its own', async ({ page,
   context.on('request', (r) => seen.push(r.url()));
   await page.addInitScript(() => { window.print = () => {}; });
 
-  await openApp(page);
+  await openApp(page, '', { faces: true });
   const buffer = await makeJpeg(page, { kind: 'quadrants', w: 800, h: 1000, marker: 80 });
   await loadFile(page, { name: 'q.jpg', mimeType: 'image/jpeg', buffer });
   for (const layout of ['wallet-2x3', 'strip-2x6', 'grid', 'border', 'passport-35x45']) {
@@ -29,6 +29,10 @@ test('the app makes no request to any origin other than its own', async ({ page,
   const foreign = seen.filter((u) => !u.startsWith('blob:') && !u.startsWith('data:') && new URL(u).origin !== origin);
   expect(foreign).toEqual([]);
   expect(seen.some((u) => u.includes('/vendor/heic2any/'))).toBe(true);
+  // the passport layout ran the on-device face runtime, also same-origin
+  await expect(page.locator('.photosheet')).toHaveAttribute('data-face', 'done', { timeout: 60_000 });
+  expect(seen.some((u) => u.includes('/vendor/mediapipe/wasm/'))).toBe(true);
+  expect(seen.some((u) => u.includes('/models/face_landmarker.task'))).toBe(true);
   expect(await page.locator('#agentation-root').count()).toBe(0);
 });
 

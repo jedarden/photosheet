@@ -63,16 +63,26 @@ export function withExifOrientation(jpegBytes, orientation) {
   return Buffer.concat([jpegBytes.subarray(0, at), seg, jpegBytes.subarray(at)]);
 }
 
-export async function openApp(page, query = '') {
+/**
+ * Open the standalone page. Unless `faces` is true, requests for the face
+ * runtime and models are refused, so passport layouts fall back to the
+ * centre crop at once: the Phase 1 specs test layout and export, and loading
+ * ~15 MB of models into the remote browser for each of them would only slow
+ * the suite down. face.spec.js and the privacy spec load the real models.
+ */
+export async function openApp(page, query = '', { faces = false } = {}) {
+  if (!faces) await page.route(/\/(vendor\/mediapipe|models)\//, (route) => route.abort());
   await page.goto(`/index.html${query}`);
   await expect(page.locator('.photosheet')).toHaveAttribute('data-state', 'empty');
 }
 
-export async function choose(page, { layout, sheet, orientation, cutLines } = {}) {
+export async function choose(page, { layout, sheet, orientation, cutLines, autoCrop, guides } = {}) {
   if (sheet) await page.getByLabel('Sheet').selectOption(sheet);
   if (orientation) await page.getByLabel('Orientation').selectOption(orientation);
   if (layout) await page.getByLabel('Layout').selectOption(layout);
   if (cutLines !== undefined) await page.getByLabel('Cut lines').setChecked(cutLines);
+  if (autoCrop !== undefined) await page.getByLabel('Keep faces in frame').setChecked(autoCrop);
+  if (guides !== undefined) await page.getByLabel('Face guides').setChecked(guides);
 }
 
 export async function loadFile(page, file) {

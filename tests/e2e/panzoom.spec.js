@@ -61,7 +61,7 @@ test('scenario 4: drag moves every copy; reload restores defaults', async ({ pag
   expect(Object.keys(storage)).toEqual(['photosheet:prefs']);
   expect(storage['photosheet:prefs'].length).toBeLessThan(200);
   expect(Object.keys(JSON.parse(storage['photosheet:prefs'])).sort())
-    .toEqual(['cols', 'cutLines', 'layout', 'orientation', 'rows', 'sheet']);
+    .toEqual(['autoCrop', 'cols', 'cutLines', 'guides', 'layout', 'orientation', 'rows', 'sheet']);
   await expect(page.getByLabel('Layout')).toHaveValue('passport-us');
   await loadFile(page, { name: 'q.jpg', mimeType: 'image/jpeg', buffer });
   const reloaded = (await download(page, testInfo, 'reloaded')).image;
