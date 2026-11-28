@@ -1,0 +1,22 @@
+{
+  "name": "photosheet",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browser-only photo print sheet maker: passport, wallet and strip photos at exact physical sizes.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "vendor": "node scripts/vendor.mjs",
+    "serve": "node scripts/serve.mjs",
+    "test": "node --test tests/unit",
+    "test:e2e": "playwright test",
+    "test:e2e:bench": "PW_TEST_CONNECT_WS_ENDPOINT=ws://bench:3001/ PW_TEST_CONNECT_EXPOSE_NETWORK='<loopback>' playwright test",
+    "release": "node scripts/release.mjs",
+    "release:check": "node scripts/release.mjs --check"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.59.1",
+    "heic2any": "0.0.4",
+    "jpeg-js": "0.4.4"
+  }
+}
