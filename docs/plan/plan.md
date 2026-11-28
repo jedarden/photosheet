@@ -73,11 +73,17 @@ inside the app, print ordering integrations.
   long edge after decode to bound memory on phones.
 - **Face pipeline (v0.2), lazy-loaded only for passport layouts or when the user
   turns on auto-crop:** MediaPipe Tasks Vision (Apache-2.0), pinned version,
-  WASM runtime and models vendored under `vendor/mediapipe/` and `models/`:
+  WASM runtime and models vendored under `vendor/mediapipe/` and `models/`
+  (decided 2026-11-28, option B in `docs/notes/face-crop.md`: runtime 0.10.35,
+  the last release without the usage-metrics logger, plus Face Landmarker and
+  the binary selfie segmenter, 15.6 MB raw / ~6.9 MB gzip; the multiclass
+  segmenter alone would add 16 MB):
   - Face Landmarker → chin (landmark 152), eye centres, roll, yaw estimate,
     eye-blink blendshapes.
-  - Selfie multiclass segmenter → topmost hair/face-skin pixel above the face =
-    crown; background-class pixels → background brightness and uniformity.
+  - Selfie segmenter (person mask) → topmost person pixel above the face box =
+    crown, with the proportional estimate as fallback; hats are a known
+    limitation, flagged when the person mask rises far above the proportional
+    estimate. Non-person pixels → background brightness and uniformity.
   - Crop math (`src/face/crop.js`, pure, unit-tested): rotate to level eyes,
     scale chin→crown to the layout's target, place eye line per layout rule,
     centre horizontally on the face midline, clamp to image bounds and warn if
@@ -118,11 +124,11 @@ in the chosen orientation; leftover space is split evenly as white margin.
 
 ## Implementation phases
 
-- [ ] **Phase 1 — core sheets (v0.1.0).** Layouts, sheets, load (incl. HEIC and
+- [x] **Phase 1 — core sheets (v0.1.0).** Layouts, sheets, load (incl. HEIC and
   orientation), pan/zoom, cut lines, export with DPI, print view, share,
   standalone `index.html` with the feedback toolbar, unit + e2e tests, release
   script, notices. Acceptance scenarios 1–5.
-- [ ] **Phase 2 — face-aware crop (v0.2.0).** Vendored MediaPipe runtime and
+- [x] **Phase 2 — face-aware crop (v0.2.0).** Vendored MediaPipe runtime and
   models, crop math, passport warnings, face-safe crop for non-passport
   layouts, test fixtures. Acceptance scenario 6.
 - [ ] **Phase 3 — more sheet types (v0.3.0).** Photocard (55×85 mm), contact
