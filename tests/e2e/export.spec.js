@@ -112,10 +112,10 @@ test('grid layout uses the chosen rows and columns', async ({ page }, testInfo) 
   await openApp(page);
   const buffer = await makeJpeg(page, { kind: 'quadrants', w: 800, h: 1000, marker: 80 });
   await choose(page, { layout: 'grid', sheet: '4x6', cutLines: false });
-  await page.getByLabel('Rows').fill('3');
-  await page.getByLabel('Rows').press('Tab');
-  await page.getByLabel('Columns').fill('2');
-  await page.getByLabel('Columns').press('Tab');
+  await page.getByLabel('Rows', { exact: true }).fill('3');
+  await page.getByLabel('Rows', { exact: true }).press('Tab');
+  await page.getByLabel('Columns', { exact: true }).fill('2');
+  await page.getByLabel('Columns', { exact: true }).press('Tab');
   await loadFile(page, { name: 'q.jpg', mimeType: 'image/jpeg', buffer });
   await expect(page.locator('.photosheet')).toHaveAttribute('data-cells', '6');
   const { image } = await download(page, testInfo, 'grid');

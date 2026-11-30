@@ -25,7 +25,9 @@ export function drawSheet(ctx, sheet, photos, opts = {}) {
     for (const cell of sheet.cells) {
       const p = photos[cell.photoIndex % photos.length];
       if (!p) continue;
-      drawCell(ctx, p, cell);
+      if (sheet.mosaic) drawMosaicCell(ctx, p, cell, sheet.mosaic);
+      else drawCell(ctx, p, cell);
+      if (cell.caption) drawCaption(ctx, cell);
     }
   } else {
     ctx.fillStyle = '#f1f3f5';
@@ -36,6 +38,32 @@ export function drawSheet(ctx, sheet, photos, opts = {}) {
     for (const l of cutLines(sheet.cells)) ctx.fillRect(l.x, l.y, l.w, l.h);
   }
   ctx.restore();
+}
+
+/** Draw one continuous poster crop, sampling only the source slice for this tile. */
+export function drawMosaicCell(ctx, photo, cell, { row, col, rows, cols }) {
+  const whole = { w: cell.w * cols, h: cell.h * rows };
+  const source = sourceRect(photo, whole, photo.crop);
+  ctx.drawImage(photo.bitmap,
+    source.sx + source.sw * col / cols, source.sy + source.sh * row / rows,
+    source.sw / cols, source.sh / rows,
+    cell.x, cell.y, cell.w, cell.h);
+}
+
+function drawCaption(ctx, cell) {
+  const { cut } = cell;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(cut.x, cell.y + cell.h, cut.w, cell.captionH);
+  ctx.fillStyle = '#222222';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  const fontSize = Math.min(28, Math.max(12, Math.floor(cell.captionH * 0.55)));
+  ctx.font = `${fontSize}px system-ui, sans-serif`;
+  const maxWidth = Math.max(0, cut.w - 16);
+  let label = cell.caption;
+  while (label.length > 1 && ctx.measureText(label).width > maxWidth) label = label.slice(0, -1);
+  if (label !== cell.caption) label = `${label.slice(0, -1)}…`;
+  ctx.fillText(label, cut.x + cut.w / 2, cell.y + cell.h + cell.captionH / 2, maxWidth);
 }
 
 /**

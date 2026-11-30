@@ -1,7 +1,7 @@
 // Build the distributable dist/ that consumers vendor from a release tag.
 //
 //   node scripts/release.mjs            rebuild dist/ at the current VERSION
-//   node scripts/release.mjs 0.2.0      set VERSION (file, package.json,
+//   node scripts/release.mjs 0.3.0      set VERSION (file, package.json,
 //                                       src/photosheet.js) and rebuild dist/
 //   node scripts/release.mjs --check    exit 1 if dist/ is not what a rebuild
 //                                       would produce (run before tagging)

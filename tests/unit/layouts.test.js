@@ -45,6 +45,38 @@ test('35x45 mm passport cells are 413x531 px', () => {
   assert.ok(s.cells.every((c) => c.w === 413 && c.h === 531));
 });
 
+test('55x85 mm photocards use exact 300-DPI dimensions and centred packing', () => {
+  const portrait = computeCells('4x6', 'photocard-55x85');
+  assert.deepEqual(portrait.cells.map(({ x, y, w, h }) => [x, y, w, h]), [
+    [275, 398, 650, 1004],
+  ]);
+  const landscape = computeCells('4x6', 'photocard-55x85', 'landscape');
+  assert.deepEqual(landscape.cells.map(({ x, y, w, h }) => [x, y, w, h]), [
+    [250, 98, 650, 1004], [900, 98, 650, 1004],
+  ]);
+});
+
+test('contact cells respect their own rows and columns and use distinct photos in order', () => {
+  const defaults = computeCells('4x6', 'contact', 'portrait', { photoCount: 16 });
+  assert.equal(defaults.cells.length, 16);
+  assert.ok(defaults.cells.every((c) => c.w === 300 && c.h === 450));
+  assert.deepEqual(defaults.cells.map((c) => c.photoIndex), Array.from({ length: 16 }, (_, i) => i));
+
+  const custom = computeCells('4x6', 'contact', 'portrait', {
+    contactRows: 2, contactCols: 2, photoCount: 4,
+  });
+  assert.deepEqual(custom.cells.map(({ x, y, w, h, photoIndex }) => [x, y, w, h, photoIndex]), [
+    [0, 0, 600, 900, 0], [600, 0, 600, 900, 1],
+    [0, 900, 600, 900, 2], [600, 900, 600, 900, 3],
+  ]);
+});
+
+test('poster mosaic geometry is one full 4x6 portrait tile', () => {
+  const tile = computeCells('4x6', 'poster-mosaic', 'portrait', { mosaicRows: 2, mosaicCols: 2 });
+  assert.deepEqual([tile.width, tile.height], [1200, 1800]);
+  assert.deepEqual(tile.cells.map(({ x, y, w, h }) => [x, y, w, h]), [[0, 0, 1200, 1800]]);
+});
+
 test('wallet-2.5x3.5 packs by orientation', () => {
   assert.equal(computeCells('4x6', 'wallet-2.5x3.5', 'portrait').cells.length, 1);
   assert.equal(computeCells('4x6', 'wallet-2.5x3.5', 'landscape').cells.length, 2);

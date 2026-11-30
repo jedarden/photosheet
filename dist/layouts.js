@@ -43,11 +43,14 @@ export const LAYOUTS = [
   },
   { id: 'wallet-2x3', label: 'Wallet 2 × 3 in', cellIn: [2, 3], fill: 'max' },
   { id: 'wallet-2.5x3.5', label: 'Wallet 2.5 × 3.5 in', cellIn: [2.5, 3.5], fill: 'max' },
+  { id: 'photocard-55x85', label: 'Photocard 55 × 85 mm', cellIn: [55 * MM, 85 * MM], fill: 'max' },
   {
     id: 'strip-2x6', label: 'Photo strip 2 × 6 in', cellIn: [2, 6], fill: 'max',
     frames: { count: 4, padIn: 0.1, gapIn: 1 / 15 },
   },
   { id: 'grid', label: 'Grid (rows × columns)', fill: 'grid' },
+  { id: 'contact', label: 'Contact sheet', fill: 'contact' },
+  { id: 'poster-mosaic', label: 'Poster mosaic (4 × 6 tiles)', fill: 'mosaic' },
   { id: 'border', label: 'Whole photo with border', fill: 'border', borderIn: 0.25 },
 ];
 
@@ -100,9 +103,11 @@ export function computeCells(sheet, layout, orientation = 'portrait', options = 
   const photoCount = Math.max(1, options.photoCount || 1);
   const rects = [];
 
-  if (lay.fill === 'grid') {
-    const rows = clampInt(options.rows, 1, 12, 2);
-    const cols = clampInt(options.cols, 1, 12, 2);
+  if (lay.fill === 'grid' || lay.fill === 'contact') {
+    const rows = clampInt(lay.fill === 'contact' ? options.contactRows ?? options.rows : options.rows,
+      1, 12, lay.fill === 'contact' ? 4 : 2);
+    const cols = clampInt(lay.fill === 'contact' ? options.contactCols ?? options.cols : options.cols,
+      1, 12, lay.fill === 'contact' ? 4 : 2);
     const cw = Math.floor(W / cols);
     const ch = Math.floor(H / rows);
     rects.push(...packGrid(W, H, cw, ch, cols, rows));
@@ -118,6 +123,8 @@ export function computeCells(sheet, layout, orientation = 'portrait', options = 
       cw = Math.round(ih * aspect);
     }
     rects.push({ x: Math.floor((W - cw) / 2), y: Math.floor((H - ch) / 2), w: cw, h: ch });
+  } else if (lay.fill === 'mosaic') {
+    rects.push({ x: 0, y: 0, w: W, h: H });
   } else {
     const cw = px(lay.cellIn[0]);
     const ch = px(lay.cellIn[1]);
@@ -130,6 +137,16 @@ export function computeCells(sheet, layout, orientation = 'portrait', options = 
   let n = 0;
   for (const r of rects) {
     const cut = { x: r.x, y: r.y, w: r.w, h: r.h };
+    if (lay.fill === 'contact') {
+      const photoIndex = (options.photoStart || 0) + n;
+      if (options.photoCount > 0 && photoIndex >= options.photoCount) break;
+      const captionH = options.captions ? Math.min(px(0.28), Math.floor(r.h / 4)) : 0;
+      cells.push({ ...r, h: r.h - captionH, photoIndex, cut,
+        caption: captionH ? String(options.names?.[photoIndex] || `Photo ${photoIndex + 1}`) : null,
+        captionH });
+      n += 1;
+      continue;
+    }
     if (lay.frames) {
       for (const f of frameRects(r, lay.frames)) {
         cells.push({ ...f, photoIndex: n % photoCount, cut });

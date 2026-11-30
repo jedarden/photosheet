@@ -2,7 +2,9 @@
 //
 //   import { mount } from './photosheet.js';
 //   const app = mount(element, { layout, sheet, orientation, cutLines, rows, cols,
-//                                autoCrop, guides, assetBase, persist });
+//                                contactRows, contactCols, captions,
+//                                mosaicRows, mosaicCols, autoCrop, guides,
+//                                assetBase, persist });
 //
 // Photos stay in memory on this device; only layout preferences are stored.
 // Face detection (passport layouts, or auto-crop) runs on this device with the
@@ -19,7 +21,7 @@ import { buildUI } from './ui/controls.js';
 import { createPanZoom } from './ui/panzoom.js';
 import { printSheet } from './ui/print.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 export { LAYOUTS, SHEETS };
 
 export const DEFAULTS = Object.freeze({
@@ -29,6 +31,11 @@ export const DEFAULTS = Object.freeze({
   cutLines: true,
   rows: 2,
   cols: 2,
+  contactRows: 4,
+  contactCols: 4,
+  captions: false,
+  mosaicRows: 2,
+  mosaicCols: 2,
   autoCrop: false,
   guides: true,
 });
@@ -68,10 +75,11 @@ function sanitize(opts) {
   if (opts.cutLines !== undefined) out.cutLines = Boolean(opts.cutLines);
   if (opts.autoCrop !== undefined) out.autoCrop = Boolean(opts.autoCrop);
   if (opts.guides !== undefined) out.guides = Boolean(opts.guides);
-  for (const k of ['rows', 'cols']) {
+  if (opts.captions !== undefined) out.captions = Boolean(opts.captions);
+  for (const k of ['rows', 'cols', 'contactRows', 'contactCols', 'mosaicRows', 'mosaicCols']) {
     if (opts[k] !== undefined) {
       const n = Number.parseInt(opts[k], 10);
-      if (Number.isFinite(n)) out[k] = Math.min(12, Math.max(1, n));
+      if (Number.isFinite(n)) out[k] = Math.min(k.startsWith('mosaic') ? 6 : 12, Math.max(1, n));
     }
   }
   return out;
@@ -92,6 +100,11 @@ function defaultAssetBase() {
  * @param {boolean} [options.cutLines=true] draw 1 px #bbb cut lines
  * @param {number} [options.rows=2] rows for the 'grid' layout (1..12)
  * @param {number} [options.cols=2] columns for the 'grid' layout (1..12)
+ * @param {number} [options.contactRows=4] contact sheet rows (1..12)
+ * @param {number} [options.contactCols=4] contact sheet columns (1..12)
+ * @param {boolean} [options.captions=false] filename captions on contact sheets
+ * @param {number} [options.mosaicRows=2] poster mosaic tile rows (1..6)
+ * @param {number} [options.mosaicCols=2] poster mosaic tile columns (1..6)
  * @param {boolean} [options.autoCrop=false] on non-passport layouts, find
  *   faces and keep them all inside the cell instead of centre-cropping
  *   (passport layouts always place the face by the layout's rule)
@@ -111,6 +124,8 @@ export function mount(element, options = {}) {
     ...sanitize(options),
     photos: [], // { bitmap, w, h, name, crop, analysis, reset, result, warnings }
     model: null,
+    pages: [],
+    page: 0,
     busy: false,
   };
 
@@ -128,14 +143,17 @@ export function mount(element, options = {}) {
     onPan(cell, dx, dy) {
       const p = state.photos[cell.photoIndex];
       if (!p) return;
-      p.crop = panCrop(p, cell, p.crop, dx, dy);
+      const target = cropCell(cell);
+      const mx = state.layout === 'poster-mosaic' ? state.mosaicCols : 1;
+      const my = state.layout === 'poster-mosaic' ? state.mosaicRows : 1;
+      p.crop = panCrop(p, target, p.crop, dx * mx, dy * my);
       p.touched = true;
       schedule();
     },
     onZoom(cell, factor) {
       const p = state.photos[cell.photoIndex];
       if (!p) return;
-      p.crop = zoomCrop(p, cell, p.crop, factor);
+      p.crop = zoomCrop(p, cropCell(cell), p.crop, factor);
       p.touched = true;
       schedule();
     },
@@ -152,20 +170,56 @@ export function mount(element, options = {}) {
     ui.status.classList.toggle('ps-error', isError);
   }
 
-  function relayout() {
+  function cropCell(cell) {
+    return state.layout === 'poster-mosaic'
+      ? { w: cell.w * state.mosaicCols, h: cell.h * state.mosaicRows }
+      : cell;
+  }
+
+  function buildPages() {
+    if (state.layout === 'contact') {
+      const perPage = state.contactRows * state.contactCols;
+      const count = Math.max(1, Math.ceil(state.photos.length / perPage));
+      return Array.from({ length: count }, (_, page) => computeCells(state.sheet, 'contact', state.orientation, {
+        contactRows: state.contactRows, contactCols: state.contactCols,
+        captions: state.captions, photoCount: state.photos.length,
+        photoStart: page * perPage,
+        names: state.photos.map((p) => p.caption),
+      }));
+    }
+    if (state.layout === 'poster-mosaic') {
+      const pages = [];
+      for (let row = 0; row < state.mosaicRows; row += 1) {
+        for (let col = 0; col < state.mosaicCols; col += 1) {
+          const model = computeCells('4x6', 'poster-mosaic', 'portrait');
+          model.mosaic = { row, col, rows: state.mosaicRows, cols: state.mosaicCols };
+          pages.push(model);
+        }
+      }
+      return pages;
+    }
     const first = state.photos[0];
-    state.model = computeCells(state.sheet, state.layout, state.orientation, {
-      rows: state.rows,
-      cols: state.cols,
+    return [computeCells(state.sheet, state.layout, state.orientation, {
+      rows: state.rows, cols: state.cols,
       aspect: first ? first.w / first.h : undefined,
       photoCount: state.photos.length,
-    });
+    })];
+  }
+
+  function relayout() {
+    if (state.layout === 'poster-mosaic') {
+      state.sheet = '4x6';
+      state.orientation = 'portrait';
+    }
+    state.pages = buildPages();
+    state.page = Math.min(state.page, state.pages.length - 1);
+    state.model = state.pages[state.page];
     ui.canvas.width = state.model.width;
     ui.canvas.height = state.model.height;
     // keep each crop valid for the (possibly new) cell size
     for (const cell of state.model.cells) {
       const p = state.photos[cell.photoIndex];
-      if (p) p.crop = clampCrop(p, cell, p.crop);
+      if (p) p.crop = clampCrop(p, cropCell(cell), p.crop);
     }
     applyFaces();
     pz.setSheet(state.model, state.photos.length);
@@ -188,7 +242,7 @@ export function mount(element, options = {}) {
   function faceMode() {
     const lay = getLayout(state.layout);
     if (lay.face) return 'passport';
-    if (state.autoCrop && lay.fill !== 'border') return 'auto';
+    if (state.autoCrop && lay.fill !== 'border' && lay.fill !== 'mosaic') return 'auto';
     return null;
   }
 
@@ -332,25 +386,53 @@ export function mount(element, options = {}) {
     ui.layout.value = state.layout;
     ui.sheet.value = state.sheet;
     ui.orientation.value = state.orientation;
-    ui.cutLines.checked = state.cutLines;
+    ui.sheet.disabled = state.layout === 'poster-mosaic';
+    ui.orientation.disabled = state.layout === 'poster-mosaic';
+    ui.cutLines.checked = state.cutLines && state.layout !== 'poster-mosaic';
+    ui.cutLines.disabled = state.layout === 'poster-mosaic';
     ui.autoCrop.checked = state.autoCrop;
     ui.guidesToggle.checked = state.guides;
+    ui.captions.checked = state.captions;
+    ui.contactRows.value = String(state.contactRows);
+    ui.contactCols.value = String(state.contactCols);
+    ui.mosaicRows.value = String(state.mosaicRows);
+    ui.mosaicCols.value = String(state.mosaicCols);
     const lay = getLayout(state.layout);
-    ui.autoCropField.hidden = Boolean(lay.face) || lay.fill === 'border';
+    ui.autoCropField.hidden = Boolean(lay.face) || lay.fill === 'border' || lay.fill === 'mosaic';
     ui.guidesField.hidden = !lay.face;
     ui.rows.value = String(state.rows);
     ui.cols.value = String(state.cols);
     const grid = state.layout === 'grid';
     ui.rowsField.hidden = !grid;
     ui.colsField.hidden = !grid;
+    const contact = state.layout === 'contact';
+    const mosaic = state.layout === 'poster-mosaic';
+    ui.contactRowsField.hidden = !contact;
+    ui.contactColsField.hidden = !contact;
+    ui.captionsField.hidden = !contact;
+    ui.mosaicRowsField.hidden = !mosaic;
+    ui.mosaicColsField.hidden = !mosaic;
+    ui.pageField.hidden = !(contact || mosaic) || state.pages.length < 2;
+    ui.page.replaceChildren(...state.pages.map((_, i) => {
+      const option = document.createElement('option');
+      option.value = String(i);
+      option.textContent = mosaic
+        ? `Tile ${i + 1} (row ${Math.floor(i / state.mosaicCols) + 1}, column ${i % state.mosaicCols + 1})`
+        : `Page ${i + 1} of ${state.pages.length}`;
+      return option;
+    }));
+    ui.page.value = String(state.page);
     const has = state.photos.length > 0 && state.model && state.model.cells.length > 0;
     ui.download.disabled = !has || state.busy;
+    ui.downloadAll.hidden = state.pages.length < 2;
+    ui.downloadAll.disabled = !has || state.busy;
     ui.print.disabled = !has || state.busy;
     ui.share.disabled = !has || state.busy;
     ui.reset.disabled = !has;
     element.classList.toggle('ps-empty', state.photos.length === 0);
     element.dataset.photos = String(state.photos.length);
     element.dataset.cells = String(state.model ? state.model.cells.length : 0);
+    element.dataset.pages = String(state.pages.length);
   }
 
   // Size the preview to the stage: the 300-DPI canvas scaled down by CSS.
@@ -367,7 +449,8 @@ export function mount(element, options = {}) {
   function renderNow() {
     cancelAnimationFrame(frame);
     frame = 0;
-    drawSheet(ctx, state.model, state.photos, { cutLines: state.cutLines });
+    drawSheet(ctx, state.model, state.photos,
+      { cutLines: state.cutLines && state.layout !== 'poster-mosaic' });
     drawGuides();
   }
 
@@ -376,24 +459,35 @@ export function mount(element, options = {}) {
   }
 
   function update(opts, { save = true } = {}) {
+    if (['layout', 'sheet', 'orientation', 'contactRows', 'contactCols', 'mosaicRows', 'mosaicCols']
+      .some((key) => opts[key] !== undefined && opts[key] !== state[key])) state.page = 0;
     Object.assign(state, sanitize(opts));
+    if (state.layout === 'poster-mosaic') {
+      state.sheet = '4x6';
+      state.orientation = 'portrait';
+    }
     if (persist && save) writePrefs(state);
     relayout();
+    if (state.layout === 'poster-mosaic' && state.photos.length > 1) {
+      setStatus(`${state.photos.length} photos loaded; the poster uses the first photo (${state.photos[0].name}).`);
+    }
   }
 
   async function load(files) {
     const list = [...(files || [])].filter(Boolean);
     if (!list.length) return;
     const seq = (loadSeq += 1);
+    const loaded = [];
     state.busy = true;
     syncControls();
     element.dataset.state = 'loading';
     setStatus(list.length > 1 ? `Reading ${list.length} photos…` : `Reading ${list[0].name || 'photo'}…`);
     try {
-      const loaded = [];
       for (const file of list) {
         const img = await loadImage(file, { assetBase });
-        loaded.push({ ...img, name: file.name || 'photo', crop: defaultCrop(), analysis: undefined, warnings: [] });
+        const name = file.name || 'photo';
+        loaded.push({ ...img, name, caption: name.replace(/\.[^.]+$/, ''),
+          crop: defaultCrop(), analysis: undefined, warnings: [] });
       }
       if (seq !== loadSeq || destroyed) {
         loaded.forEach((p) => p.bitmap.close());
@@ -405,11 +499,14 @@ export function mount(element, options = {}) {
       relayout();
       element.dataset.state = 'ready';
       if (state.model.cells.length) {
-        setStatus(loaded.length > 1
-          ? `${loaded.length} photos loaded.`
-          : `${loaded[0].name} loaded (${loaded[0].w} × ${loaded[0].h} px).`);
+        setStatus(state.layout === 'poster-mosaic' && loaded.length > 1
+          ? `${loaded.length} photos loaded; the poster uses the first photo (${loaded[0].name}).`
+          : loaded.length > 1
+            ? `${loaded.length} photos loaded.`
+            : `${loaded[0].name} loaded (${loaded[0].w} × ${loaded[0].h} px).`);
       }
     } catch (err) {
+      loaded.forEach((p) => p.bitmap.close());
       if (seq !== loadSeq) return;
       state.busy = false;
       syncControls();
@@ -424,28 +521,54 @@ export function mount(element, options = {}) {
     return exportJpeg(ui.canvas);
   }
 
-  function fileName() {
-    return `photosheet-${state.layout}-${state.sheet}-${state.orientation}.jpg`;
+  async function exportBlobs() {
+    if (!state.photos.length) throw new Error('photosheet: no photo loaded');
+    const output = [];
+    for (const model of state.pages) {
+      const canvas = document.createElement('canvas');
+      canvas.width = model.width;
+      canvas.height = model.height;
+      drawSheet(canvas.getContext('2d'), model, state.photos,
+        { cutLines: state.cutLines && state.layout !== 'poster-mosaic' });
+      output.push(await exportJpeg(canvas));
+    }
+    return output;
+  }
+
+  function fileName(index = 0) {
+    const stem = `photosheet-${state.layout}-${state.sheet}-${state.orientation}`;
+    const number = String(index + 1).padStart(Math.max(2, String(state.pages.length).length), '0');
+    return `${stem}${state.pages.length > 1 ? `-${number}` : ''}.jpg`;
   }
 
   async function download() {
-    const blob = await exportBlob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName();
-    a.hidden = true;
-    element.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    downloadFiles([await exportBlob()], state.page);
+  }
+
+  function downloadFiles(blobs, startIndex = 0) {
+    blobs.forEach((blob, index) => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName(startIndex + index);
+      a.hidden = true;
+      element.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    });
+    if (blobs.length > 1) setStatus(`${blobs.length} JPEGs downloaded in page order.`);
+  }
+
+  async function downloadAll() {
+    downloadFiles(await exportBlobs());
   }
 
   async function share() {
-    const blob = await exportBlob();
-    const file = new File([blob], fileName(), { type: 'image/jpeg' });
+    const blobs = state.pages.length > 1 ? await exportBlobs() : [await exportBlob()];
+    const files = blobs.map((blob, index) => new File([blob], fileName(index), { type: 'image/jpeg' }));
     try {
-      await navigator.share({ files: [file], title: 'Photo sheet' });
+      await navigator.share({ files, title: 'Photo sheet' });
     } catch (err) {
       if (err && err.name !== 'AbortError') setStatus(`Sharing failed: ${err.message}`, true);
     }
@@ -479,7 +602,14 @@ export function mount(element, options = {}) {
   on(ui.guidesToggle, 'change', () => update({ guides: ui.guidesToggle.checked }));
   on(ui.rows, 'change', () => update({ rows: ui.rows.value }));
   on(ui.cols, 'change', () => update({ cols: ui.cols.value }));
+  on(ui.contactRows, 'change', () => update({ contactRows: ui.contactRows.value }));
+  on(ui.contactCols, 'change', () => update({ contactCols: ui.contactCols.value }));
+  on(ui.mosaicRows, 'change', () => update({ mosaicRows: ui.mosaicRows.value }));
+  on(ui.mosaicCols, 'change', () => update({ mosaicCols: ui.mosaicCols.value }));
+  on(ui.captions, 'change', () => update({ captions: ui.captions.checked }));
+  on(ui.page, 'change', () => { state.page = Number(ui.page.value); relayout(); });
   on(ui.download, 'click', guard(download));
+  on(ui.downloadAll, 'click', guard(downloadAll));
   on(ui.print, 'click', guard(print));
   on(ui.share, 'click', guard(share));
   on(ui.reset, 'click', () => {
@@ -523,6 +653,8 @@ export function mount(element, options = {}) {
     load,
     /** Render the sheet and resolve a 300-DPI JPEG Blob. */
     exportBlob,
+    /** Render every page or poster tile, in page order, as 300-DPI JPEG Blobs. */
+    exportBlobs,
     /** Open the true-size print view. */
     print,
     /** Current settings and photo count (no image data). */
@@ -531,6 +663,7 @@ export function mount(element, options = {}) {
         ...Object.fromEntries(PREF_KEYS.map((k) => [k, state[k]])),
         photos: state.photos.map((p) => ({
           name: p.name,
+          caption: p.caption,
           w: p.w,
           h: p.h,
           crop: { ...p.crop },
@@ -545,6 +678,8 @@ export function mount(element, options = {}) {
         cells: state.model.cells.map(({ x, y, w, h, photoIndex }) => ({ x, y, w, h, photoIndex })),
         width: state.model.width,
         height: state.model.height,
+        page: state.page + 1,
+        pages: state.pages.length,
       };
     },
     /** Remove photosheet from the element and free its memory. */
@@ -562,6 +697,7 @@ export function mount(element, options = {}) {
       delete element.dataset.cells;
       delete element.dataset.state;
       delete element.dataset.face;
+      delete element.dataset.pages;
     },
   };
 }

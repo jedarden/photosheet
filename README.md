@@ -2,7 +2,7 @@
 
 Lay out copies of your photos on a print sheet at exact sizes: six 2×2 passport
 photos on one 4×6 print, four wallet photos, photo-booth strips, or any grid of
-copies on 4×6, 5×7, US Letter or A4. Order the sheet as an ordinary 4×6 print
+copies, 55×85 mm photocards, contact sheets, or tiled posters on 4×6, 5×7, US Letter or A4. Order the sheet as an ordinary 4×6 print
 (or print a page at home) and cut it up.
 
 Everything runs in your browser. Photos are never uploaded, never stored, and
@@ -14,7 +14,7 @@ by the official rule (US 2×2 in: chin to top of head 1 3/16 in, eyes 1 1/8–1
 turned head or a photo that is too small. It only crops, levels and scales the
 photo; it never retouches it or replaces the background.
 
-Version: 0.2.0 (see [VERSION](VERSION)). Plan: [docs/plan/plan.md](docs/plan/plan.md).
+Version: 0.3.0 (see [VERSION](VERSION)). Plan: [docs/plan/plan.md](docs/plan/plan.md).
 
 ## What it does
 
@@ -28,7 +28,10 @@ Version: 0.2.0 (see [VERSION](VERSION)). Plan: [docs/plan/plan.md](docs/plan/pla
   | `wallet-2x3` | 2 × 3 in | four per 4×6 |
   | `wallet-2.5x3.5` | 2.5 × 3.5 in | |
   | `strip-2x6` | 2 × 6 in strip | four frames per strip, two strips per 4×6 portrait |
+  | `photocard-55x85` | 55 × 85 mm | packed as many as fit |
   | `grid` | sheet ÷ rows × columns | rows and columns 1–12 |
+  | `contact` | sheet ÷ contact rows × columns | each photo once, across numbered pages |
+  | `poster-mosaic` | one 4 × 6 in tile | numbered prints form one larger image |
   | `border` | whole photo | uncropped, inside a 0.25 in white border |
 
   Cells are packed in a centred grid with as many as fit the sheet in the
@@ -39,6 +42,17 @@ Version: 0.2.0 (see [VERSION](VERSION)). Plan: [docs/plan/plan.md](docs/plan/pla
   chosen. Photos larger than 4096 px on the long edge are scaled down after
   decoding to keep phones responsive. Choosing several photos fills the cells
   in turn (on a strip: one photo per frame).
+- **Contact sheets:** choose 1–12 rows and columns (4×4 by default). Each
+  loaded photo appears once, in file order; extra photos continue on numbered
+  pages. Turn on Captions to print the filename without its extension below each
+  photo. Choose a page to preview, print or download it, or download every page
+  as numbered JPEGs.
+- **Poster mosaics:** choose 1–6 rows and columns (2×2 by default). The source
+  photo is centre-cropped over the complete poster, then split into continuous
+  4×6 portrait tiles, numbered left-to-right, top-to-bottom. Download all
+  tiles and arrange them in that order. Cut lines are disabled for mosaics so
+  they do not create seams. The preview, Print and Download JPEG actions use
+  the selected tile; Download all JPEGs exports the complete set.
 - **Face-aware passport crop (v0.2):** on `passport-us` and
   `passport-35x45` the face is found on the device and the photo is levelled
   (eyes horizontal), scaled so chin-to-crown is the layout's target height and
@@ -74,7 +88,7 @@ Version: 0.2.0 (see [VERSION](VERSION)). Plan: [docs/plan/plan.md](docs/plan/pla
   a photo app.
 
 Only the layout choices (layout, sheet, orientation, cut lines, rows, columns,
-keep faces in frame, face guides) are remembered, in `localStorage` under
+contact rows/columns, captions, mosaic rows/columns, keep faces in frame, face guides) are remembered, in `localStorage` under
 `photosheet:prefs`.
 
 ### Face detection: size and privacy
@@ -155,6 +169,9 @@ mount(element, {
   orientation: 'portrait',    // 'portrait' | 'landscape'
   cutLines: true,             // draw 1 px #bbb cut lines
   rows: 2, cols: 2,           // used by the 'grid' layout (1–12)
+  contactRows: 4, contactCols: 4, // contact grid (1–12)
+  captions: false,            // print source filename under contact photos
+  mosaicRows: 2, mosaicCols: 2, // poster tiles (1–6); uses 4x6 portrait
   autoCrop: false,            // other layouts: keep every face inside the cell
   guides: true,               // passport layouts: crown/eye/chin guide lines
                               // on the preview (never in the download)
@@ -181,6 +198,7 @@ The returned `app` has:
 | `app.set(options)` | Change any of the options above (except `assetBase`/`persist`). |
 | `app.load(files)` | Load `File`/`Blob` objects, as from an `<input type=file>`. Returns a promise. |
 | `app.exportBlob()` | Promise of the 300-DPI JPEG `Blob` of the current sheet. |
+| `app.exportBlobs()` | Promise of all page/tile JPEG `Blob`s in page order. |
 | `app.print()` | Open the true-size print view and the print dialog. |
 | `app.state` | Current settings, photo sizes and crops, cell rectangles, and per photo `face` (`null` until analysed: `{ available, faces, warnings, metrics }`, where `warnings` are codes such as `'background-grey'` and `metrics` the placed head height and eye line in cell px). No image data. |
 | `app.destroy()` | Remove the UI, listeners and decoded photos from the element. |
@@ -233,9 +251,9 @@ real person's photo to the repository.
 ### Releasing
 
 ```sh
-node scripts/release.mjs 0.2.0     # sets VERSION everywhere and rebuilds dist/
+node scripts/release.mjs 0.3.0     # sets VERSION everywhere and rebuilds dist/
 node scripts/release.mjs --check   # fails if dist/ is stale
-git commit … && git tag v0.2.0
+git commit … && git tag v0.3.0
 ```
 
 `dist/` is committed so a consumer can vendor it straight from a tag.

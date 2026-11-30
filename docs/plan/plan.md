@@ -8,6 +8,7 @@ six 2×2 passport photos, four 2×3 wallet photos, 2×6 photo strips, or any gri
 of copies. People order the sheet as an ordinary 4×6 print, or print a Letter/A4
 page at home, and cut it up. Version 0.2 adds on-device face-aware cropping so
 a passport photo is sized to the official head-height rule automatically.
+Version 0.3 adds photocards, contact sheets and multi-print poster mosaics.
 
 Photos never leave the device. There is no server component.
 
@@ -24,6 +25,8 @@ In scope:
   true size, and the Web Share API for sending the file to a phone photo app.
 - v0.2: face-aware auto-crop (MediaPipe) for passport layouts and face-safe
   cropping for the other layouts, plus passport warnings.
+- v0.3: 55×85 mm photocards, paged contact sheets with optional filename
+  captions, and row-major poster mosaics made of 4×6 JPEG tiles.
 
 Out of scope (deliberately): background replacement or any retouching of a
 passport photo (the US State Department rejects digitally altered photos; we
@@ -49,6 +52,14 @@ inside the app, print ordering integrations.
    the bottom. A grey background, closed eyes or a turned head each produce a
    visible warning. No network request is made to any host other than the
    page's own origin.
+7. v0.3: choose `photocard-55x85` on a 4×6 landscape sheet. Two 650×1004 px
+   cards fit in a 1800×1200 px JPEG with 300 DPI JFIF density.
+8. v0.3: load more photos than the chosen contact grid holds. Each photo appears
+   once across numbered pages; filename captions can be turned on or off. The
+   selected page and all pages export as 300 DPI JPEGs.
+9. v0.3: choose `poster-mosaic`, 2 rows and 2 columns. Four numbered 4×6
+   portrait JPEGs represent one continuous, centred source crop in row-major
+   order, without cut-line seams. Each JPEG is 1200×1800 px at 300 DPI.
 
 ## Architecture
 
@@ -131,7 +142,7 @@ in the chosen orientation; leftover space is split evenly as white margin.
 - [x] **Phase 2 — face-aware crop (v0.2.0).** Vendored MediaPipe runtime and
   models, crop math, passport warnings, face-safe crop for non-passport
   layouts, test fixtures. Acceptance scenario 6.
-- [ ] **Phase 3 — more sheet types (v0.3.0).** Photocard (55×85 mm), contact
+- [x] **Phase 3 — more sheet types (v0.3.0).** Photocard (55×85 mm), contact
   sheet (many different photos with optional captions), poster mosaic across
   several 4×6 prints.
 
